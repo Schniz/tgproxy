@@ -40,3 +40,27 @@ The server listens on `:443` on the tailnet as the node `tgproxy`. Allowed tailn
 - `POST https://tgproxy.<tailnet>.ts.net/bot/<method>` — any Telegram Bot API method
 - `GET https://tgproxy.<tailnet>.ts.net/file/<file_path>` — download a file from `getFile`
 - `GET https://tgproxy.<tailnet>.ts.net/llms.txt` — usage guide
+
+## Docker Compose
+
+```yaml
+services:
+  tgproxy:
+    image: ghcr.io/schniz/tgproxy:latest
+    restart: unless-stopped
+    environment:
+      CONFIG_DIR: /config
+      STATE_DIR: /state
+      # Optional: use an auth key for non-interactive first login.
+      # TS_AUTHKEY: tskey-auth-...
+    volumes:
+      - ./config:/config:ro
+      - ./state:/state
+```
+
+The container runs as non-root (uid `65532`). Make `./config/config.toml` readable by uid `65532`, and make `./state` writable by it:
+
+```sh
+mkdir -p config state
+chown 65532:65532 state
+```
