@@ -1,5 +1,8 @@
 # tgproxy
 
+> [!WARNING]
+> This repository is AI generated. Here be dragons.
+
 HTTP proxy for the Telegram Bot API, served on a Tailscale tailnet via `tsnet` with automatic HTTPS.
 
 ## Config
