@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testToken = "123456:super-secret-token"
@@ -374,6 +375,67 @@ hostnames.my-host.allowed = false
 	}
 	if _, err := loadConfig(dir); err == nil {
 		t.Fatal("expected error for duplicate hostnames")
+	}
+}
+
+func TestWatchConfigReloadsAndKeepsLastGood(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeTestConfig(dir, `
+bot_token = "abc:old"
+allowed = false
+`); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	applied := make(chan *Config, 4)
+	go watchConfig(ctx, dir, 10*time.Millisecond, func(cfg *Config) {
+		applied <- cfg
+	})
+	time.Sleep(50 * time.Millisecond)
+
+	if err := writeTestConfig(dir, `
+bot_token = "abc:new"
+allowed = true
+hostnames.blocked.allowed = false
+`); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case cfg := <-applied:
+		if cfg.BotToken != "abc:new" {
+			t.Errorf("bot_token = %q, want abc:new", cfg.BotToken)
+		}
+		if !cfg.Allows("any-host") || cfg.Allows("blocked") {
+			t.Errorf("reloaded access rules not applied")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for config reload")
+	}
+
+	if err := writeTestConfig(dir, `bot_token = ""`); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case cfg := <-applied:
+		t.Fatalf("invalid config was applied: %+v", cfg)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	if err := writeTestConfig(dir, `
+bot_token = "abc:final"
+allowed = false
+`); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case cfg := <-applied:
+		if cfg.BotToken != "abc:final" {
+			t.Errorf("bot_token = %q, want abc:final", cfg.BotToken)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for recovery reload")
 	}
 }
 

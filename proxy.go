@@ -26,7 +26,7 @@ type Peer struct {
 // Proxy serves the public HTTP surface of tgproxy and forwards requests to the
 // Telegram Bot API using the configured bot token.
 type Proxy struct {
-	botToken string
+	botToken func() string
 	apiBase  string
 	client   *http.Client
 	logger   *slog.Logger
@@ -36,7 +36,7 @@ type Proxy struct {
 
 func NewProxy(botToken string, logger *slog.Logger) *Proxy {
 	return &Proxy{
-		botToken: botToken,
+		botToken: func() string { return botToken },
 		apiBase:  defaultAPIBase,
 		client:   &http.Client{},
 		logger:   logger,
@@ -92,14 +92,16 @@ func (p *Proxy) route(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid method name")
 			return
 		}
-		p.forward(w, r, "/bot"+p.botToken+"/"+method)
+		token := p.botToken()
+		p.forward(w, r, "/bot"+token+"/"+method, token)
 	case strings.HasPrefix(r.URL.Path, "/file/"):
 		filePath, ok := filePathFromURL(r.URL.Path)
 		if !ok {
 			writeError(w, http.StatusBadRequest, "invalid file path")
 			return
 		}
-		p.forward(w, r, "/file/bot"+p.botToken+"/"+filePath)
+		token := p.botToken()
+		p.forward(w, r, "/file/bot"+token+"/"+filePath, token)
 	default:
 		writeError(w, http.StatusNotFound, "not found")
 	}
@@ -122,7 +124,7 @@ func filePathFromURL(path string) (string, bool) {
 	return strings.Join(segments, "/"), true
 }
 
-func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, upstreamPath string) {
+func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, upstreamPath, token string) {
 	upstreamURL := strings.TrimRight(p.apiBase, "/") + upstreamPath
 	if r.URL.RawQuery != "" {
 		upstreamURL += "?" + r.URL.RawQuery
@@ -130,7 +132,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, upstreamPath str
 
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, upstreamURL, r.Body)
 	if err != nil {
-		p.logger.Error("build upstream request", "error", p.redact(err.Error()))
+		p.logger.Error("build upstream request", "error", redactToken(err.Error(), token))
 		writeError(w, http.StatusInternalServerError, "failed to build upstream request")
 		return
 	}
@@ -145,7 +147,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, upstreamPath str
 
 	resp, err := p.client.Do(req)
 	if err != nil {
-		p.logger.Error("upstream request failed", "error", p.redact(err.Error()))
+		p.logger.Error("upstream request failed", "error", redactToken(err.Error(), token))
 		writeError(w, http.StatusBadGateway, "upstream request failed")
 		return
 	}
@@ -159,16 +161,20 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, upstreamPath str
 	w.WriteHeader(resp.StatusCode)
 	if r.Method != http.MethodHead {
 		if _, err := io.Copy(w, resp.Body); err != nil {
-			p.logger.Warn("copy upstream response", "error", p.redact(err.Error()))
+			p.logger.Warn("copy upstream response", "error", redactToken(err.Error(), token))
 		}
 	}
 }
 
 func (p *Proxy) redact(s string) string {
-	if p.botToken == "" {
+	return redactToken(s, p.botToken())
+}
+
+func redactToken(s, token string) string {
+	if token == "" {
 		return s
 	}
-	return strings.ReplaceAll(s, p.botToken, "[REDACTED]")
+	return strings.ReplaceAll(s, token, "[REDACTED]")
 }
 
 func baseURL(r *http.Request) string {

@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 )
@@ -48,7 +52,10 @@ func loadConfig(configDir string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read config: %w", err)
 	}
+	return parseConfig(path, data)
+}
 
+func parseConfig(path string, data []byte) (*Config, error) {
 	var cfg Config
 	md, err := toml.Decode(string(data), &cfg)
 	if err != nil {
@@ -74,4 +81,42 @@ func loadConfig(configDir string) (*Config, error) {
 	}
 	cfg.Hostnames = normalized
 	return &cfg, nil
+}
+
+// watchConfig polls config.toml and calls apply with each valid new version.
+// Invalid updates are logged and the last valid config stays active.
+func watchConfig(ctx context.Context, configDir string, interval time.Duration, apply func(*Config)) {
+	path := filepath.Join(configDir, "config.toml")
+	var last []byte
+	if data, err := os.ReadFile(path); err == nil {
+		last = data
+	}
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			data, err := os.ReadFile(path)
+			if err != nil {
+				if !os.IsNotExist(err) {
+					slog.Warn("watch config", "path", path, "error", err)
+				}
+				continue
+			}
+			if bytes.Equal(data, last) {
+				continue
+			}
+			last = data
+			cfg, err := parseConfig(path, data)
+			if err != nil {
+				slog.Warn("reload config failed", "path", path, "error", err)
+				continue
+			}
+			apply(cfg)
+			slog.Info("reloaded config", "path", path)
+		}
+	}
 }

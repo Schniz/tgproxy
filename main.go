@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -61,8 +62,19 @@ func run() error {
 		return fmt.Errorf("tailscale local client: %w", err)
 	}
 
+	var current atomic.Pointer[Config]
+	current.Store(cfg)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go watchConfig(ctx, configDir, 15*time.Second, func(newCfg *Config) {
+		current.Store(newCfg)
+	})
+
 	proxy := NewProxy(cfg.BotToken, logger)
-	proxy.allowed = func(peer Peer) bool { return cfg.Allows(peer.Hostname) }
+	proxy.botToken = func() string { return current.Load().BotToken }
+	proxy.allowed = func(peer Peer) bool { return current.Load().Allows(peer.Hostname) }
 	proxy.whois = func(ctx context.Context, remoteAddr string) (Peer, error) {
 		who, err := lc.WhoIs(ctx, remoteAddr)
 		if err != nil {
@@ -85,9 +97,6 @@ func run() error {
 		Handler:           proxy,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	go func() {
 		<-ctx.Done()

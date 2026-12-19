@@ -15,6 +15,8 @@ bot_token = "123456:ABC..."
 
 Tailscale state (node identity and certs) is stored in `$STATE_DIR`.
 
+`$CONFIG_DIR/config.toml` is watched and reloaded automatically. Invalid updates are logged and the last valid config stays active.
+
 ## Zero secret access control
 
 Access is controlled by Tailscale node identity. Customers do not need a shared secret or token.
