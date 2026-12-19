@@ -1,0 +1,99 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"tailscale.com/tsnet"
+)
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("fatal", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	addr := flag.String("listen", ":443", "tsnet listen address")
+	flag.Parse()
+
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	slog.SetDefault(logger)
+
+	configDir := os.Getenv("CONFIG_DIR")
+	if configDir == "" {
+		return errors.New("CONFIG_DIR environment variable is required")
+	}
+
+	cfg, err := loadConfig(configDir)
+	if err != nil {
+		return err
+	}
+	logger.Info("loaded config", "path", filepath.Join(configDir, "config.toml"))
+
+	ts := &tsnet.Server{
+		Hostname: "tgproxy",
+		Dir:      filepath.Join(configDir, "tsnet"),
+	}
+	defer ts.Close()
+
+	ln, err := ts.ListenTLS("tcp", *addr)
+	if err != nil {
+		return fmt.Errorf("listen TLS on %s: %w", *addr, err)
+	}
+
+	lc, err := ts.LocalClient()
+	if err != nil {
+		return fmt.Errorf("tailscale local client: %w", err)
+	}
+
+	proxy := NewProxy(cfg.BotToken, logger)
+	proxy.whois = func(ctx context.Context, remoteAddr string) (Peer, error) {
+		who, err := lc.WhoIs(ctx, remoteAddr)
+		if err != nil {
+			return Peer{}, err
+		}
+		var peer Peer
+		if who.Node != nil {
+			peer.Hostname = who.Node.ComputedName
+			if peer.Hostname == "" {
+				peer.Hostname = who.Node.Name
+			}
+		}
+		if who.UserProfile != nil {
+			peer.User = who.UserProfile.LoginName
+		}
+		return peer, nil
+	}
+
+	srv := &http.Server{
+		Handler:           proxy,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+	}()
+
+	logger.Info("serving", "addr", *addr)
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve: %w", err)
+	}
+	return nil
+}
