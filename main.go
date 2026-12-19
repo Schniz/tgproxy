@@ -34,16 +34,20 @@ func run() error {
 	if configDir == "" {
 		return errors.New("CONFIG_DIR environment variable is required")
 	}
+	stateDir := os.Getenv("STATE_DIR")
+	if stateDir == "" {
+		return errors.New("STATE_DIR environment variable is required")
+	}
 
 	cfg, err := loadConfig(configDir)
 	if err != nil {
 		return err
 	}
-	logger.Info("loaded config", "path", filepath.Join(configDir, "config.toml"))
+	logger.Info("loaded config", "path", filepath.Join(configDir, "config.toml"), "state_dir", stateDir)
 
 	ts := &tsnet.Server{
 		Hostname: "tgproxy",
-		Dir:      filepath.Join(configDir, "tsnet"),
+		Dir:      stateDir,
 	}
 	defer ts.Close()
 

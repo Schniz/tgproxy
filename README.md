@@ -4,18 +4,18 @@ HTTP proxy for the Telegram Bot API, served on a Tailscale tailnet via `tsnet` w
 
 ## Config
 
-Set `CONFIG_DIR` and create `$CONFIG_DIR/config.toml`:
+Set `CONFIG_DIR` and `STATE_DIR`, then create `$CONFIG_DIR/config.toml`:
 
 ```toml
 bot_token = "123456:ABC..."
 ```
 
-State (node identity and certs) is stored in `$CONFIG_DIR/tsnet`.
+Tailscale state (node identity and certs) is stored in `$STATE_DIR`.
 
 ## Run
 
 ```sh
-CONFIG_DIR=./.config go run .
+CONFIG_DIR=./.config STATE_DIR=./.state go run .
 ```
 
 The server listens on `:443` on the tailnet as the node `tgproxy`. Anyone on the tailnet can call:
