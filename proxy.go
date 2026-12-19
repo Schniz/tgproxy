@@ -31,6 +31,7 @@ type Proxy struct {
 	client   *http.Client
 	logger   *slog.Logger
 	whois    func(ctx context.Context, remoteAddr string) (Peer, error)
+	allowed  func(Peer) bool
 }
 
 func NewProxy(botToken string, logger *slog.Logger) *Proxy {
@@ -46,19 +47,26 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	attrs := []any{"method", r.Method, "path", r.URL.Path}
 
+	var peer Peer
 	if p.whois != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		peer, err := p.whois(ctx, r.RemoteAddr)
+		var err error
+		peer, err = p.whois(ctx, r.RemoteAddr)
 		cancel()
 		if err != nil {
 			p.logger.Debug("whois failed", "remote_addr", r.RemoteAddr, "error", err)
+			peer = Peer{}
 		} else {
 			attrs = append(attrs, "peer_host", peer.Hostname, "peer_user", peer.User)
 		}
 	}
 
 	rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-	p.route(rec, r)
+	if p.allowed != nil && !p.allowed(peer) {
+		writeError(rec, http.StatusForbidden, "forbidden")
+	} else {
+		p.route(rec, r)
+	}
 	attrs = append(attrs, "status", rec.status, "duration_ms", time.Since(start).Milliseconds())
 	p.logger.Info("request", attrs...)
 }

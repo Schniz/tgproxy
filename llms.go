@@ -12,7 +12,7 @@ Base URL: %[1]s
 
 ## Rules
 
-- Every member of this tailnet can use the proxy. There is no other authentication.
+- Access is controlled by Tailscale hostname permissions configured by the proxy operator. A request from a host that is not allowed returns HTTP 403. There is no shared secret or token.
 - Call any Telegram Bot API method with `+"`"+`/bot/<method>`+"`"+`.
 - The bot token is injected by the server. Never send a token in the path.
 - Send JSON with `+"`"+`Content-Type: application/json`+"`"+`, or upload files with `+"`"+`multipart/form-data`+"`"+`.

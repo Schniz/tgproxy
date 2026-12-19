@@ -264,9 +264,61 @@ func TestProxyLogsPeerIdentity(t *testing.T) {
 	}
 }
 
+func TestProxyEnforcesPermissions(t *testing.T) {
+	var calls int
+	p, _ := newTestProxy(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	})
+	cfg := &Config{
+		Allowed:   false,
+		Hostnames: map[string]HostRule{"my-host": {Allowed: true}},
+	}
+	p.allowed = func(peer Peer) bool { return cfg.Allows(peer.Hostname) }
+
+	peerHost := "my-host"
+	p.whois = func(ctx context.Context, remoteAddr string) (Peer, error) {
+		return Peer{Hostname: peerHost}, nil
+	}
+
+	send := func() int {
+		req := httptest.NewRequest(http.MethodPost, "https://tgproxy/bot/getMe", nil)
+		rec := httptest.NewRecorder()
+		p.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	if code := send(); code != http.StatusOK {
+		t.Errorf("allowed host status = %d, want 200", code)
+	}
+	if calls != 1 {
+		t.Errorf("upstream calls = %d, want 1", calls)
+	}
+
+	peerHost = "other-host"
+	if code := send(); code != http.StatusForbidden {
+		t.Errorf("denied host status = %d, want 403", code)
+	}
+	if calls != 1 {
+		t.Errorf("denied host reached upstream, calls = %d", calls)
+	}
+
+	p.whois = func(ctx context.Context, remoteAddr string) (Peer, error) {
+		return Peer{}, context.DeadlineExceeded
+	}
+	if code := send(); code != http.StatusForbidden {
+		t.Errorf("whois failure status = %d, want 403", code)
+	}
+}
+
 func TestConfigLoading(t *testing.T) {
 	dir := t.TempDir()
-	if err := writeTestConfig(dir, "bot_token = \"abc:def\"\n"); err != nil {
+	if err := writeTestConfig(dir, `
+bot_token = "abc:def"
+allowed = false
+hostnames.my-host.allowed = true
+hostnames.denied-host.allowed = false
+`); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := loadConfig(dir)
@@ -275,6 +327,53 @@ func TestConfigLoading(t *testing.T) {
 	}
 	if cfg.BotToken != "abc:def" {
 		t.Errorf("bot_token = %q", cfg.BotToken)
+	}
+	if !cfg.Allows("my-host") {
+		t.Error("my-host should be allowed")
+	}
+	if !cfg.Allows("MY-HOST.tailnet.ts.net.") {
+		t.Error("host rule should match FQDN and ignore case and trailing dot")
+	}
+	if cfg.Allows("other-host") {
+		t.Error("other-host should be denied by default")
+	}
+	if cfg.Allows("") {
+		t.Error("empty hostname should be denied by default")
+	}
+}
+
+func TestConfigGlobalAllowWithDenyOverride(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeTestConfig(dir, `
+bot_token = "abc:def"
+allowed = true
+hostnames.denied-host.allowed = false
+`); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(dir)
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if !cfg.Allows("any-host") {
+		t.Error("any-host should be allowed by default")
+	}
+	if cfg.Allows("denied-host") {
+		t.Error("denied-host should be denied by override")
+	}
+}
+
+func TestConfigRejectsDuplicateHostnames(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeTestConfig(dir, `
+bot_token = "abc:def"
+hostnames.My-Host.allowed = true
+hostnames.my-host.allowed = false
+`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadConfig(dir); err == nil {
+		t.Fatal("expected error for duplicate hostnames")
 	}
 }
 

@@ -62,6 +62,7 @@ func run() error {
 	}
 
 	proxy := NewProxy(cfg.BotToken, logger)
+	proxy.allowed = func(peer Peer) bool { return cfg.Allows(peer.Hostname) }
 	proxy.whois = func(ctx context.Context, remoteAddr string) (Peer, error) {
 		who, err := lc.WhoIs(ctx, remoteAddr)
 		if err != nil {
